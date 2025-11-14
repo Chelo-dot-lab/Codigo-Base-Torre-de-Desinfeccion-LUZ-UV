@@ -1,0 +1,269 @@
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+// --- Configuración del LCD ---
+LiquidCrystal_I2C lcd(0x27, 16, 2); // Cambiar a 0x3F si tu pantalla no muestra nada
+
+// --- Definición de pines de botones ---
+const int btnIzq = 2;
+const int btnDer = 3;
+const int btnInicio = 4;
+const int btnReinicio = 5;
+
+// --- Definición de sensores PIR ---
+const int pir1 = 6;
+const int pir2 = 7;
+const int pir3 = 8;
+const int pir4 = 9;
+
+// --- Definición de relés ---
+const int rele1 = 10;
+const int rele2 = 11;
+const int rele3 = 12;
+
+// --- Variables de control ---
+int modoActual = 0;         // Índice del menú (0,1,2)
+int totalModos = 3;         // Cantidad de modos
+bool enEjecucion = false;   // Indica si un modo está activo
+bool pirActivo = false;     // Indica si los sensores están habilitados
+
+// --- Función para leer botones con antirrebote ---
+bool leerBoton(int pin) {
+  if (digitalRead(pin) == LOW) {
+    delay(50);
+    if (digitalRead(pin) == LOW) return true;
+  }
+  return false;
+}
+
+// --- Funciones de control PIR ---
+void activarPIR() {
+  pirActivo = true;
+}
+
+void desactivarPIR() {
+  pirActivo = false;
+}
+
+// --- Funciones de control de relés ---
+void activarRele() {
+  digitalWrite(rele1, LOW);
+  digitalWrite(rele2, LOW);
+  digitalWrite(rele3, HIGH);
+}
+
+void desactivarRele() {
+  digitalWrite(rele1, HIGH);
+  digitalWrite(rele2, HIGH);
+  digitalWrite(rele3, LOW);
+}
+
+// --- Reiniciar el sistema ---
+void reiniciarSistema() {
+  enEjecucion = false;
+  desactivarPIR();
+  desactivarRele();
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Reiniciando...");
+  delay(1500);
+  mostrarMenu();
+}
+
+// --- Mostrar el menú ---
+void mostrarMenu() {
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Selecciona modo:");
+  lcd.setCursor(0, 1);
+
+  switch (modoActual) {
+    case 0:
+      lcd.print("> Modo 1 (8min)");
+      break;
+    case 1:
+      lcd.print("> Modo 2 (20min)");
+      break;
+    case 2:
+      lcd.print("> Modo 3 (45min)");
+      break;
+  }
+}
+
+// --- Manejo del evento de movimiento detectado ---
+void movimientoDetectado() {
+  desactivarPIR();
+  desactivarRele();
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("MOVEMENT DETECT.");
+  lcd.setCursor(0, 1);
+  lcd.print("Reinicio en: 15s");
+
+  for (int i = 15; i > 0; i--) {
+    lcd.setCursor(13, 1);
+    if (i < 10) lcd.print("0");
+    lcd.print(i);
+    lcd.print(" ");
+    delay(1000);
+  }
+
+  reiniciarSistema();
+}
+
+// --- Verifica si algún PIR detectó movimiento ---
+bool detectarMovimiento() {
+  if (!pirActivo) return false;
+  return (digitalRead(pir1) == HIGH ||
+          digitalRead(pir2) == HIGH ||
+          digitalRead(pir3) == HIGH ||
+          digitalRead(pir4) == HIGH);
+}
+
+// --- Ejecutar el modo seleccionado ---
+void ejecutarModo(int modo) {
+  enEjecucion = true;
+
+  // === ETAPA 1: ADVERTENCIA DE SEGURIDAD ===
+  int aviso = 30; // 30 segundos
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("ABANDONE EL AREA");
+
+  for (int i = aviso; i >= 0; i--) {
+    int minutos = i / 60;
+    int segundos = i % 60;
+    lcd.setCursor(0, 1);
+    lcd.print("Inicio en: ");
+    if (minutos < 10) lcd.print("0");
+    lcd.print(minutos);
+    lcd.print(":");
+    if (segundos < 10) lcd.print("0");
+    lcd.print(segundos);
+    lcd.print("  ");
+    delay(1000);
+
+    if (leerBoton(btnReinicio)) {
+      reiniciarSistema();
+      return;
+    }
+  }
+
+  // === ETAPA 2: ACTIVAR SENSORES Y RELÉS ===
+  activarPIR();
+  activarRele();
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("PIR y RELES ON");
+  delay(1000);
+
+  // === ETAPA 3: EJECUCIÓN DEL MODO ===
+  int duracion = 0;
+  switch (modo) {
+    case 0: duracion = 480; break;   // 8 minutos
+    case 1: duracion = 1200; break;  // 20 minutos
+    case 2: duracion = 2700; break;  // 45 minutos
+  }
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Modo ");
+  lcd.print(modo + 1);
+  lcd.print(": En curso");
+
+  for (int i = duracion; i >= 0 && enEjecucion; i--) {
+    int minutos = i / 60;
+    int segundos = i % 60;
+
+    lcd.setCursor(0, 1);
+    lcd.print("Tiempo: ");
+    if (minutos < 10) lcd.print("0");
+    lcd.print(minutos);
+    lcd.print(":");
+    if (segundos < 10) lcd.print("0");
+    lcd.print(segundos);
+    lcd.print("   ");
+
+    for (int j = 0; j < 10; j++) {
+      if (leerBoton(btnReinicio)) {
+        reiniciarSistema();
+        return;
+      }
+      if (detectarMovimiento()) {
+        movimientoDetectado();
+        return;
+      }
+      delay(100);
+    }
+  }
+
+  // === ETAPA 4: FINALIZAR CICLO ===
+  desactivarPIR();
+  desactivarRele();
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Ciclo finalizado");
+  lcd.setCursor(0, 1);
+  lcd.print("Presione reinicio");
+
+  while (!leerBoton(btnReinicio)) {
+    delay(100);
+  }
+
+  reiniciarSistema();
+}
+
+void setup() {
+  lcd.init();
+  lcd.backlight();
+
+  // Configurar botones
+  pinMode(btnIzq, INPUT_PULLUP);
+  pinMode(btnDer, INPUT_PULLUP);
+  pinMode(btnInicio, INPUT_PULLUP);
+  pinMode(btnReinicio, INPUT_PULLUP);
+
+  // Configurar sensores PIR
+  pinMode(pir1, INPUT);
+  pinMode(pir2, INPUT);
+  pinMode(pir3, INPUT);
+  pinMode(pir4, INPUT);
+
+  // Configurar relés
+  pinMode(rele1, OUTPUT);
+  pinMode(rele2, OUTPUT);
+  pinMode(rele3, OUTPUT);
+  desactivarRele(); // Inician apagados
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print(" Sistema listo ");
+  delay(1000);
+  mostrarMenu();
+}
+
+void loop() {
+  if (!enEjecucion) {
+    if (leerBoton(btnDer)) {
+      modoActual = (modoActual + 1) % totalModos;
+      mostrarMenu();
+      delay(200);
+    }
+
+    if (leerBoton(btnIzq)) {
+      modoActual = (modoActual - 1 + totalModos) % totalModos;
+      mostrarMenu();
+      delay(200);
+    }
+
+    if (leerBoton(btnInicio)) {
+      ejecutarModo(modoActual);
+    }
+
+  } else {
+    if (leerBoton(btnReinicio)) {
+      reiniciarSistema();
+    }
+  }
+}
+
